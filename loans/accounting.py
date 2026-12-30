@@ -169,17 +169,23 @@ def daily_schedule(loan):
     releases = list(loan.disbursements.filter(status="released"))
     paid = {p.payment_number: p for p in loan.payments.filter(status="paid")}
     events = [(r.disbursement_date, r.amount) for r in releases]
-    events += [(p.payment_date, -p.principal_component) for p in paid.values()
-               if p.payment_date]
-    events += [(p.prepayment_date, -p.amount)
-               for p in loan.prepayments.filter(status="paid")]
+    events += [
+        (p.payment_date, -p.principal_component)
+        for p in paid.values()
+        if p.payment_date
+    ]
+    events += [
+        (p.prepayment_date, -p.amount) for p in loan.prepayments.filter(status="paid")
+    ]
     events.sort(key=lambda event: event[0])
     cursor = min([loan.start_date] + [d for d, _ in events])
     balance = ZERO
     index = 0
     result = []
     daily_rate = Decimal(loan.interest_rate) / Decimal("36500")
-    for number in range(1, max(loan.tenure_years * ppy + 120, max(paid, default=0) + 1) + 1):
+    for number in range(
+        1, max(loan.tenure_years * ppy + 120, max(paid, default=0) + 1) + 1
+    ):
         due = add_periods(loan.schedule_start_date, number - 1, loan.emi_frequency)
         accrued = ZERO
         while index < len(events) and events[index][0] <= due:
@@ -192,7 +198,11 @@ def daily_schedule(loan):
         cursor = due
         p = paid.get(number)
         if p:
-            principal, interest, amount = p.principal_component, p.interest_component, p.amount
+            principal, interest, amount = (
+                p.principal_component,
+                p.interest_component,
+                p.amount,
+            )
             status = "paid"
         else:
             # Round the installment's total interest to rupees, retaining the
@@ -207,16 +217,27 @@ def daily_schedule(loan):
             amount = money(principal + interest)
             balance = money(balance - principal)
             status = "overdue" if due < today else "pending"
-        result.append({
-            "period": number, "loan": loan, "payment": p, "due_date": due,
-            "payment_date": p.payment_date if p else None, "status": status,
-            "regular_emi": amount, "principal": principal, "interest": interest,
-            "total_debit": amount, "balance": p.balance_after if p else balance,
-            "payment_mode": p.payment_mode if p else "manual",
-            "payment_type": p.payment_type if p else "emi",
-            "is_paid": bool(p), "is_pending": status == "pending",
-            "is_overdue": status == "overdue", "is_projected": not bool(p),
-        })
+        result.append(
+            {
+                "period": number,
+                "loan": loan,
+                "payment": p,
+                "due_date": due,
+                "payment_date": p.payment_date if p else None,
+                "status": status,
+                "regular_emi": amount,
+                "principal": principal,
+                "interest": interest,
+                "total_debit": amount,
+                "balance": p.balance_after if p else balance,
+                "payment_mode": p.payment_mode if p else "manual",
+                "payment_type": p.payment_type if p else "emi",
+                "is_paid": bool(p),
+                "is_pending": status == "pending",
+                "is_overdue": status == "overdue",
+                "is_projected": not bool(p),
+            }
+        )
         if not p and principal <= ZERO and balance > ZERO:
             break
     return result

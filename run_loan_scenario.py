@@ -1,10 +1,12 @@
 """Migrate, seed and serve one disposable RAM database in the same process."""
+
 import os
 import sqlite3
 
 os.environ["LOAN_LOCAL_MODE"] = "1"
 os.environ["DJANGO_SETTINGS_MODULE"] = "loan_manager.scenario_settings"
 import django
+
 django.setup()
 from django.conf import settings
 from django.core.management import call_command

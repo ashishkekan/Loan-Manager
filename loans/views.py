@@ -57,6 +57,7 @@ from loans.models import (
     LoanDisbursement,
     LoanDocument,
     LoanNote,
+    LoanApproval,
     Notification,
     SupportMessage,
     SupportTicket,
@@ -122,6 +123,7 @@ class LoanCreateView(LoginRequiredMixin, CreateView):
         if not form.instance.first_emi_date:
             form.instance.first_emi_date = form.instance.start_date
         response = super().form_valid(form)
+        LoanApproval.objects.get_or_create(loan=self.object)
         add_activity(
             self.request.user,
             "loan_created",
@@ -1044,6 +1046,7 @@ def _resolve_target_user(request, user_id):
 def update_settings_theme(request, user_id=None):
     from loans.models import SiteAppearance
     from django.http import HttpResponseForbidden
+
     site = SiteAppearance.objects.filter(pk=1).first()
     if site and not site.allow_personal_themes and not request.user.is_staff:
         return HttpResponseForbidden("Your admin manages workspace appearance.")
@@ -1215,6 +1218,7 @@ def update_notification_preferences(request, user_id=None):
 def update_appearance_preferences(request, user_id=None):
     from loans.models import SiteAppearance
     from django.http import HttpResponseForbidden
+
     site = SiteAppearance.objects.filter(pk=1).first()
     if site and not site.allow_personal_themes and not request.user.is_staff:
         return HttpResponseForbidden("Your admin manages workspace appearance.")
