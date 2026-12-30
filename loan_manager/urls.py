@@ -34,4 +34,5 @@ urlpatterns = [
     path("", include("payments.urls")),
     path("", include("dashboard.urls")),
     path("", include("marketplace.urls")),
+    path("operations/", include("loans.advanced_urls")),
 ]

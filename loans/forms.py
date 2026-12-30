@@ -80,7 +80,9 @@ class LoanForm(forms.ModelForm):
                 attrs={"class": "form-input", "type": "date"}
             ),
             "interest_basis": forms.Select(attrs={"class": "form-input"}),
-            "emi": forms.NumberInput(attrs={"class": "form-input", "min": "0.01", "step": "0.01"}),
+            "emi": forms.NumberInput(
+                attrs={"class": "form-input", "min": "0.01", "step": "0.01"}
+            ),
             "emi_frequency": forms.Select(attrs={"class": "form-input"}),
             "auto_debit": forms.CheckboxInput(attrs={"class": "form-checkbox"}),
         }
@@ -104,7 +106,9 @@ class LoanForm(forms.ModelForm):
         self.fields["interest_basis"].required = False
         self.fields["emi"].required = False
         self.fields["emi"].label = "Actual bank installment (optional)"
-        self.fields["emi"].help_text = "Enter the bank EMI, or leave blank to calculate from sanctioned amount and tenure."
+        self.fields["emi"].help_text = (
+            "Enter the bank EMI, or leave blank to calculate from sanctioned amount and tenure."
+        )
         self.fields["auto_debit"].initial = False
         self.fields["emi_frequency"].initial = "monthly"
         if not self.instance.pk:

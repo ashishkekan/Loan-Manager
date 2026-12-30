@@ -46,9 +46,12 @@ class Loan(models.Model):
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     interest_rate = models.DecimalField(max_digits=5, decimal_places=2)
     interest_basis = models.CharField(
-        max_length=20, default="periodic",
-        choices=[("periodic", "Periodic reducing balance"),
-                 ("actual_365", "Daily reducing balance (Actual/365)")],
+        max_length=20,
+        default="periodic",
+        choices=[
+            ("periodic", "Periodic reducing balance"),
+            ("actual_365", "Daily reducing balance (Actual/365)"),
+        ],
         help_text="Daily interest counts release day, excludes due day, and uses 365 days per year.",
     )
     tenure_years = models.PositiveIntegerField()
@@ -329,6 +332,17 @@ class LoanDocument(models.Model):
         max_length=20, choices=VERIFICATION_STATUS, default="pending"
     )
     notes = models.TextField(blank=True)
+    expiry_date = models.DateField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verified_loan_documents",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    extracted_data = models.JSONField(default=dict, blank=True)
 
     @property
     def file_extension(self):
@@ -727,6 +741,142 @@ class BankAccount(models.Model):
 
 class SiteAppearance(models.Model):
     """Single workspace default. Personal preferences remain separate."""
+
     default_palette = models.CharField(max_length=20, default="green")
     default_font = models.CharField(max_length=20, default="auto")
     allow_personal_themes = models.BooleanField(default=True)
+
+
+class LoanApproval(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("under_review", "Under review"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("disbursed", "Disbursed"),
+    ]
+    loan = models.OneToOneField(Loan, on_delete=models.CASCADE, related_name="approval")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_loan_approvals",
+    )
+    current_level = models.PositiveIntegerField(default=1)
+    required_levels = models.PositiveIntegerField(default=1)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    approved_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True
+    )
+    rejection_reason = models.TextField(blank=True)
+    comments = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ApprovalHistory(models.Model):
+    approval = models.ForeignKey(
+        LoanApproval, on_delete=models.CASCADE, related_name="history"
+    )
+    from_status = models.CharField(max_length=20, blank=True)
+    to_status = models.CharField(max_length=20)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class LateFeeRule(models.Model):
+    FEE_TYPES = [("fixed", "Fixed amount"), ("percentage", "Percentage of EMI")]
+    name = models.CharField(max_length=120)
+    grace_days = models.PositiveIntegerField(default=0)
+    fee_type = models.CharField(max_length=20, choices=FEE_TYPES, default="fixed")
+    fee_value = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    penal_interest_rate = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CollectionCase(models.Model):
+    STATUS_CHOICES = [
+        ("open", "Open"),
+        ("promise_to_pay", "Promise to pay"),
+        ("resolved", "Resolved"),
+        ("written_off", "Written off"),
+    ]
+    loan = models.OneToOneField(
+        Loan, on_delete=models.CASCADE, related_name="collection_case"
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="open")
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="collection_cases",
+    )
+    escalation_level = models.PositiveIntegerField(default=0)
+    dpd_bucket = models.CharField(max_length=10, default="current")
+    promise_to_pay_date = models.DateField(null=True, blank=True)
+    next_action_date = models.DateField(null=True, blank=True)
+    outstanding_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    opened_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+
+class CollectionActivity(models.Model):
+    case = models.ForeignKey(
+        CollectionCase, on_delete=models.CASCADE, related_name="activities"
+    )
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    activity_type = models.CharField(max_length=40, default="note")
+    remarks = models.TextField()
+    promise_to_pay_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class SettlementQuote(models.Model):
+    STATUS_CHOICES = [
+        ("estimated", "Estimated"),
+        ("official", "Official"),
+        ("accepted", "Accepted"),
+        ("expired", "Expired"),
+    ]
+    loan = models.ForeignKey(
+        Loan, on_delete=models.CASCADE, related_name="settlement_quotes"
+    )
+    quote_type = models.CharField(max_length=20, default="foreclosure")
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="estimated"
+    )
+    principal = models.DecimalField(max_digits=15, decimal_places=2)
+    accrued_interest = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    late_fee = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    discount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    valid_until = models.DateField()
+    generated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="generated_settlement_quotes",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class InvestorPayout(models.Model):
+    investment = models.ForeignKey(
+        Investment, on_delete=models.CASCADE, related_name="payouts"
+    )
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    payout_date = models.DateField()
+    status = models.CharField(
+        max_length=20,
+        choices=[("scheduled", "Scheduled"), ("paid", "Paid"), ("failed", "Failed")],
+        default="scheduled",
+    )
+    reference = models.CharField(max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)

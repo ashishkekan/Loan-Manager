@@ -11,7 +11,79 @@ from loans.models import (
     LoanNote,
     SupportMessage,
     SupportTicket,
+    ApprovalHistory,
+    CollectionActivity,
+    CollectionCase,
+    LateFeeRule,
+    LoanApproval,
+    SettlementQuote,
+    InvestorPayout,
 )
+
+
+@admin.register(LoanApproval)
+class LoanApprovalAdmin(admin.ModelAdmin):
+    list_display = ("loan", "status", "assigned_to", "current_level", "updated_at")
+    list_filter = ("status", "current_level")
+    search_fields = ("loan__loan_name", "loan__user__username")
+
+
+@admin.register(ApprovalHistory)
+class ApprovalHistoryAdmin(admin.ModelAdmin):
+    list_display = ("approval", "from_status", "to_status", "actor", "created_at")
+    list_filter = ("to_status",)
+
+
+@admin.register(LateFeeRule)
+class LateFeeRuleAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "grace_days",
+        "fee_type",
+        "fee_value",
+        "penal_interest_rate",
+        "active",
+    )
+    list_filter = ("active", "fee_type")
+
+
+@admin.register(CollectionCase)
+class CollectionCaseAdmin(admin.ModelAdmin):
+    list_display = (
+        "loan",
+        "status",
+        "dpd_bucket",
+        "escalation_level",
+        "assigned_to",
+        "outstanding_amount",
+    )
+    list_filter = ("status", "dpd_bucket", "escalation_level")
+    search_fields = ("loan__loan_name", "loan__user__username")
+
+
+@admin.register(CollectionActivity)
+class CollectionActivityAdmin(admin.ModelAdmin):
+    list_display = ("case", "activity_type", "actor", "created_at")
+    list_filter = ("activity_type",)
+
+
+@admin.register(SettlementQuote)
+class SettlementQuoteAdmin(admin.ModelAdmin):
+    list_display = (
+        "loan",
+        "quote_type",
+        "status",
+        "total_amount",
+        "valid_until",
+        "generated_by",
+    )
+    list_filter = ("status", "quote_type")
+
+
+@admin.register(InvestorPayout)
+class InvestorPayoutAdmin(admin.ModelAdmin):
+    list_display = ("investment", "amount", "payout_date", "status", "reference")
+    list_filter = ("status",)
 
 
 class LoanDisbursementInline(admin.TabularInline):
