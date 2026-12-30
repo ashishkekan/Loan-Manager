@@ -99,6 +99,12 @@ def schedule(loan):
         p.payment_number: p
         for p in loan.payments.filter(status="paid").order_by("payment_number")
     }
+    # Load revisions once. Calling effective_interest_rate() inside the
+    # projection loop performs one query per installment and makes dashboards
+    # and statements very slow for long-tenure loans.
+    revisions = list(loan.rate_revisions.order_by("effective_from", "id"))
+    revision_index = 0
+    rate = loan.interest_rate
     partials = {}
     for item in loan.partial_payments.filter(status="paid"):
         partials[item.payment_number] = (
@@ -144,7 +150,12 @@ def schedule(loan):
                 continue
             if loan.status == "closed":
                 continue
-            rate = loan.effective_interest_rate(due)
+            while (
+                revision_index < len(revisions)
+                and revisions[revision_index].effective_from <= due
+            ):
+                rate = revisions[revision_index].interest_rate
+                revision_index += 1
             interest = money(balance * rate / Decimal(ppy * 100))
             projected_principal = min(balance, max(ZERO, loan.emi - interest))
             already_paid = min(balance, partials.get(number, ZERO))

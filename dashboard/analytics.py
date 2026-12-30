@@ -228,27 +228,35 @@ def investor_risk_return(user=None):
 
 def payment_heatmap(loans, days=42):
     today = timezone.localdate()
+    start = today - timedelta(days=days - 1)
+    collected_by_day = {
+        item["payment_date"]: item["total"]
+        for item in Payment.objects.filter(
+            loan__in=loans,
+            status="paid",
+            payment_date__gte=start,
+            payment_date__lte=today,
+        )
+        .values("payment_date")
+        .annotate(total=Sum("amount"))
+    }
+    overdue_by_day = {}
+    # Generate each loan schedule once instead of once per heatmap day.
+    for loan in loans:
+        for row in schedule(loan):
+            if row["is_overdue"] and start <= row["due_date"] <= today:
+                overdue_by_day[row["due_date"]] = (
+                    overdue_by_day.get(row["due_date"], 0) + 1
+                )
     rows = []
     for offset in reversed(range(days)):
         day = today - timedelta(days=offset)
-        collected = (
-            Payment.objects.filter(
-                loan__in=loans, status="paid", payment_date=day
-            ).aggregate(t=Sum("amount"))["t"]
-            or ZERO
-        )
-        overdue = sum(
-            1
-            for loan in loans
-            for row in schedule(loan)
-            if row["is_overdue"] and row["due_date"] == day
-        )
         rows.append(
             {
                 "date": day.isoformat(),
                 "label": day.strftime("%d %b"),
-                "collected": str(collected),
-                "overdue": overdue,
+                "collected": str(collected_by_day.get(day, ZERO) or ZERO),
+                "overdue": overdue_by_day.get(day, 0),
             }
         )
     return rows
