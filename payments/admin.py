@@ -1,3 +1,8 @@
 from django.contrib import admin
+from payments.models import PaymentAllocationRule
 
-# Register your models here.
+
+@admin.register(PaymentAllocationRule)
+class PaymentAllocationRuleAdmin(admin.ModelAdmin):
+    list_display = ("loan", "priority", "component", "active")
+    list_filter = ("component", "active")

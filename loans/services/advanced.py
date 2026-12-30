@@ -6,12 +6,14 @@ from django.utils import timezone
 
 from loans.accounting import outstanding, schedule
 from loans.models import (
+    ApprovalChecklistItem,
     ApprovalHistory,
     CollectionActivity,
     CollectionCase,
     LateFeeRule,
     LoanApproval,
     SettlementQuote,
+    SettlementPolicy,
 )
 
 
@@ -49,6 +51,9 @@ def get_or_create_collection_case(loan):
     case.escalation_level = (
         0 if days <= 0 else 1 if days <= 30 else 2 if days <= 60 else 3
     )
+    if days > 90 and loan.status == "active":
+        loan.status = "default"
+        loan.save(update_fields=["status"])
     case.save(
         update_fields=["dpd_bucket", "outstanding_amount", "status", "escalation_level"]
     )
@@ -68,7 +73,7 @@ def calculate_late_charge(loan, due_date, amount=None, rule=None, as_of=None):
         }
     base = Decimal(str(amount or loan.emi))
     fee = (
-        rule.fee_value
+        Decimal(str(rule.fee_value))
         if rule.fee_type == "fixed"
         else (base * rule.fee_value / Decimal("100"))
     )
@@ -93,6 +98,7 @@ def transition_approval(
     loan, actor, status, comments="", rejection_reason="", assigned_to=None
 ):
     approval, _ = LoanApproval.objects.select_for_update().get_or_create(loan=loan)
+    ensure_approval_checklist(approval)
     old = approval.status
     allowed = {
         "draft": {"submitted"},
@@ -104,6 +110,24 @@ def transition_approval(
     }
     if status not in allowed.get(old, set()):
         raise ValueError(f"Cannot move approval from {old} to {status}.")
+    if (
+        status in {"approved", "disbursed"}
+        and approval.history.filter(
+            actor=actor, to_status__in=["submitted", "under_review"]
+        ).exists()
+    ):
+        raise ValueError(
+            "Maker-checker control: a reviewer cannot approve a workflow they submitted or reviewed."
+        )
+    if (
+        status in {"approved", "disbursed"}
+        and approval.checklist.filter(required=True)
+        .exclude(status__in=["verified", "not_applicable"])
+        .exists()
+    ):
+        raise ValueError(
+            "Complete all required approval checklist items before approval."
+        )
     if status == "approved" and approval.current_level < approval.required_levels:
         status = "under_review"
         comments = f"Level {approval.current_level} approved; awaiting level {approval.current_level + 1}. {comments}".strip()
@@ -128,6 +152,17 @@ def transition_approval(
     return approval
 
 
+def ensure_approval_checklist(approval):
+    for title in [
+        "Identity/KYC documents",
+        "Income proof",
+        "Bank account",
+        "Loan agreement",
+    ]:
+        ApprovalChecklistItem.objects.get_or_create(approval=approval, title=title)
+    return approval.checklist.all()
+
+
 def create_settlement_quote(
     loan,
     generated_by=None,
@@ -136,6 +171,13 @@ def create_settlement_quote(
     discount=Decimal("0"),
 ):
     principal = Decimal(str(outstanding(loan)))
+    policy = SettlementPolicy.objects.filter(active=True).first()
+    if policy and Decimal(
+        str(discount)
+    ) > principal * policy.max_discount_percent / Decimal("100"):
+        raise ValueError(
+            f"Discount exceeds the configured maximum of {policy.max_discount_percent}%."
+        )
     overdue = overdue_rows(loan)
     accrued = sum(
         (Decimal(str(row.get("interest", 0))) for row in overdue), Decimal("0")

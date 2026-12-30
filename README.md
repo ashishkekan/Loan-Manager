@@ -16,6 +16,12 @@ Open http://127.0.0.1:8011/. Newly created sample accounts are `demo` and `demo_
 
 `manage_local.py` forces `loan_manager.local_settings`, skips `.env`, ignores deployment database configuration, and uses `local.sqlite3` and `local_media`. It rejects `--settings` overrides. Normal `manage.py` continues to use deployment configuration. Never use demo accounts or the development secret in a deployment.
 
+## Canonical project runbook
+
+For the existing project data, use one `manage.py` server backed by `db.sqlite3`. Do not use `manage_local.py` for this workflow because it intentionally uses a separate `local.sqlite3` database. The complete startup, migration, password-change, troubleshooting and production handoff commands are documented in [docs/PROJECT_RUNBOOK.md](docs/PROJECT_RUNBOOK.md).
+
+For the normal manage.py runner, configure a non-empty SECRET_KEY and DEBUG=True in the environment for a local preview, or use manage_local.py as shown above. A missing SECRET_KEY is intentionally not replaced with a predictable production secret; without it Django can return a generic Server Error (500) before a view is reached. After adding the dashboard migration, run python manage.py migrate before starting the server.
+
 ## Payment behavior
 
 1. Create a loan with sanctioned amount, interest, tenure and installment frequency.
@@ -67,6 +73,45 @@ Migration `loans.0010` adds appearance preference fields and the workspace confi
 ```
 
 Tests use an in-memory database and temporary upload storage. They cover populated borrower/admin routes, all report export formats, session isolation, document ownership, CSRF, payment retries, final installments, quarterly interest, staged releases, prepayments, investment recording and protected financial history.
+
+## Dashboard release: features, usage and permissions
+
+Open **Dashboard** after signing in. The page automatically scopes borrower data to the signed-in borrower; staff and operations roles can see the operational portfolio. Use the date, branch, loan-type and status filters, then click **Apply filters**. Enter a name in **Saved dashboard filters** to save the current selection and click a saved preset to reload it.
+
+The dashboard includes:
+
+- **Approval funnel:** operations users can monitor Draft, Submitted, Under review, Approved and Disbursed counts, submitted-to-approved conversion, and average review time. Credit managers and staff should use this for queue prioritisation.
+- **Principal vs interest:** monthly paid EMI components show how much principal and interest were actually recorded. Borrowers see their own loans; operations see the filtered portfolio.
+- **Cash flow:** monthly released disbursements, collected repayments and portfolio net cash movement.
+- **DPD aging:** unpaid schedule rows are grouped into Current, 1–30, 31–60, 61–90 and 90+ day buckets. The bucket links back to the active-loan list for follow-up.
+- **Maturity forecast:** projected unpaid collections and the remaining balance for each future month. These are schedule projections, not a bank settlement quote.
+- **Investor analytics:** lenders see risk-grade investment totals, expected return and loan-type diversification for their own investments.
+- **Payment heatmap:** each day links to a date-filtered dashboard; darker cells indicate higher recorded collection activity and the tooltip shows overdue concentration.
+- **Month comparison and alerts:** current-month versus previous-month collection totals and role-specific approval, KYC, overdue and collection follow-up alerts.
+- **Collection calendar:** operations and collection users can open the calendar link to see upcoming EMIs and promise-to-pay follow-ups, then open the related loan.
+
+Use **PDF** or **Excel** to download the currently accessible dashboard loan list. The export respects the signed-in user’s borrower/staff visibility boundary. **Compact mode** is saved in the browser, while the existing Appearance controls handle the application light/dark palette. The **Live** indicator calls the refresh endpoint every 60 seconds and reports the last successful refresh time; it does not change financial records.
+
+Permissions follow the existing profile roles: borrowers see their own portfolio and repayment analytics; lenders see their investment portfolio and risk-return view; loan officers and credit managers use approval/workload widgets; collection officers use DPD, alerts and the collection calendar; finance officers use cash-flow and repayment views; auditors and staff can review operational analytics. Export and refresh endpoints require login, and saved filters are private to the user.
+
+## Loan restructuring and advanced reports
+
+Open **Loan details → Restructure** to submit an EMI reschedule, tenure extension, moratorium, interest revision or combined request. The request stores the old terms, proposed terms, reason and full event history. A borrower can submit a request for their own loan; an authorized loan officer, credit manager, finance officer, auditor or staff user can move it through **Approve → Apply**. Applying a request changes future schedule behavior only, preserves paid ledger rows, creates a `RateRevision` for interest changes, and records the revised EMI/tenure/moratorium anchor. Approved or applied requests have a downloadable **Revised Sanction Letter**.
+
+Moratorium is entered in installment periods, not days. New tenure is the total revised tenure in years. EMI and rate changes are projections based on the recorded ledger; they do not transfer money or rewrite historical payments. A request cannot be applied without approval, and closed loans cannot be restructured.
+
+Open **Reports → Advanced reports** for:
+
+- **Portfolio vintage:** origination-month cohorts, disbursed amount, outstanding balance and delinquency rate.
+- **DPD roll-rate:** movement from the bucket 30 days earlier to the current DPD bucket.
+- **Yield:** interest and late-fee collections against average outstanding balance.
+- **Profitability:** interest/late-fee revenue less paid investor payout cost.
+- **Write-off report:** proposed, approved, applied and reversed write-off records. Authorized operations users can propose, approve and apply a write-off; applying it marks the loan as Default.
+- **Investor tax statement:** paid investor payouts grouped by Indian financial year, gross payout, tax withheld and net payout. Lenders see their own statement; staff can export the operational statement.
+
+Every advanced report supports date filtering and CSV, Excel and PDF export. Report values are derived from the internal payment/disbursement/payout ledger. Tax statements are reporting aids; statutory certificates still require lender/accounting validation.
+
+The complete current feature inventory, implementation count and future roadmap are maintained in [docs/FEATURE_CATALOG.md](docs/FEATURE_CATALOG.md). The catalogue currently records 129 product-level capabilities; provider-dependent integrations are intentionally listed as future work until credentials and contracts are available. Detailed role-based operating instructions are in [docs/LOAN_OPERATIONS_GUIDE.md](docs/LOAN_OPERATIONS_GUIDE.md).
 
 ## Deployment handoff
 

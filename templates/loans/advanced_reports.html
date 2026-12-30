@@ -1,0 +1,33 @@
+{% extends "app_layout.html" %}
+{% load humanize %}
+{% block title %}Advanced reports — NexusLoan{% endblock %}
+{% block app_content %}
+<div class="page-header">
+  <div><span class="eyebrow">ANALYTICS</span><h1 class="page-title">{{ report_title }}</h1><p class="page-subtitle">Portfolio risk, yield, profitability and tax reporting from the recorded ledger.</p></div>
+  <a class="btn btn-outline" href="{% url 'admin_reports' %}">Standard reports</a>
+</div>
+<section class="panel" style="margin-bottom:20px">
+  <div class="panel-pad">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+      {% for key,meta in reports.items %}<a class="btn {% if active_report == key %}btn-primary{% else %}btn-outline{% endif %}" href="?report={{ key }}">{{ meta.0 }}</a>{% endfor %}
+    </div>
+    <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+      <input type="hidden" name="report" value="{{ active_report }}">
+      <label>From date<input class="form-input" type="date" name="from_date" value="{{ filters.from_date }}"></label>
+      <label>To date<input class="form-input" type="date" name="to_date" value="{{ filters.to_date }}"></label>
+      <button class="btn btn-primary" type="submit">Apply</button>
+      <a class="btn btn-outline" href="{% url 'export_advanced_report' active_report 'excel' %}?from_date={{ filters.from_date }}&to_date={{ filters.to_date }}">Excel</a>
+      <a class="btn btn-outline" href="{% url 'export_advanced_report' active_report 'pdf' %}?from_date={{ filters.from_date }}&to_date={{ filters.to_date }}">PDF</a>
+      <a class="btn btn-outline" href="{% url 'export_advanced_report' active_report 'csv' %}?from_date={{ filters.from_date }}&to_date={{ filters.to_date }}">CSV</a>
+    </form>
+  </div>
+</section>
+<section class="panel">
+  <div class="table-responsive"><table class="data-table">
+    {% if rows %}
+    <thead><tr>{% for key,value in rows.0.items %}<th>{{ key|title|cut:'_' }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in rows %}<tr>{% for key,value in row.items %}<td>{{ value }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    {% else %}<tbody><tr><td>No records found for the selected filters.</td></tr></tbody>{% endif %}
+  </table></div>
+</section>
+{% endblock %}

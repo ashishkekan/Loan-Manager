@@ -63,6 +63,7 @@ from loans.models import (
     SupportTicket,
 )
 from loans.services import AccruedInterestService
+from loans.services.advanced import calculate_late_charge
 from loans.utils import (
     add_periods,
     calculate_emi,
@@ -91,10 +92,13 @@ class LoanListView(LoginRequiredMixin, ListView):
     paginate_by = 12
 
     def get_queryset(self):
-        queryset = Loan.objects.select_related("user").order_by("-created_at")
-        if self.request.user.is_staff:
-            return queryset
-        return queryset.filter(user=self.request.user)
+        from loans.utils import get_user_loans
+
+        return (
+            get_user_loans(self.request.user)
+            .select_related("user")
+            .order_by("-created_at")
+        )
 
 
 class LoanCreateView(LoginRequiredMixin, CreateView):
@@ -191,7 +195,16 @@ class LoanDetailView(LoginRequiredMixin, DetailView):
                 "user": self.request.user.pk,
                 "kind": "emi",
                 "period": next_row["period"] if next_row else 0,
-                "amount": str(next_row["total_debit"]) if next_row else "0",
+                "amount": (
+                    str(
+                        next_row["total_debit"]
+                        + calculate_late_charge(
+                            loan, next_row["due_date"], next_row["total_debit"]
+                        )["total"]
+                    )
+                    if next_row
+                    else "0"
+                ),
             },
             salt="repayment",
         )
@@ -201,6 +214,15 @@ class LoanDetailView(LoginRequiredMixin, DetailView):
                 "user": self.request.user.pk,
                 "kind": "prepayment",
                 "nonce": uuid.uuid4().hex,
+            },
+            salt="repayment",
+        )
+        context["partial_payment_confirmation"] = signing.dumps(
+            {
+                "loan": loan.pk,
+                "user": self.request.user.pk,
+                "kind": "partial",
+                "period": next_row["period"] if next_row else 0,
             },
             salt="repayment",
         )

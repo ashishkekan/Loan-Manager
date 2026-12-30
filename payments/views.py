@@ -34,7 +34,11 @@ from loans.utils import (
 )
 from payments.forms import PrepaymentForm
 from payments.models import Payment, Prepayment
-from payments.services import process_emi_payment, process_prepayment
+from payments.services import (
+    process_emi_payment,
+    process_partial_payment,
+    process_prepayment,
+)
 
 
 def _confirmation(request, loan, kind):
@@ -98,6 +102,31 @@ def make_prepayment(request, loan_id):
             )
             messages.success(request, f"Prepayment of ₹{payment.amount:,.2f} recorded.")
     except ValueError as exc:
+        messages.error(request, str(exc))
+    return redirect("loan_detail", pk=loan.pk)
+
+
+@login_required
+@require_POST
+def make_partial_payment(request, loan_id):
+    loan = get_object_or_404(Loan, pk=loan_id, user=request.user)
+    try:
+        from loans.accounting import money
+
+        data, key = _confirmation(request, loan, "partial")
+        payment = process_partial_payment(
+            loan,
+            money(request.POST.get("amount", "0")),
+            timezone.localdate(),
+            request_key=key,
+            expected_period=data["period"],
+            remarks=request.POST.get("remarks", ""),
+        )
+        messages.success(
+            request,
+            f"Partial payment of ₹{payment.amount:,.2f} recorded and allocated.",
+        )
+    except (ValueError, TypeError, ArithmeticError) as exc:
         messages.error(request, str(exc))
     return redirect("loan_detail", pk=loan.pk)
 

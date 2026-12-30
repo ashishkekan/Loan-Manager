@@ -9,6 +9,7 @@ from payments.views import (
     export_prepayment_pdf,
     export_schedule_excel,
     make_prepayment,
+    make_partial_payment,
     pay_emi,
     payment_dashboard,
     prepayment_dashboard,
@@ -17,6 +18,11 @@ from payments.views import (
 urlpatterns = [
     path("loans/<int:loan_id>/pay-emi/", pay_emi, name="pay_emi"),
     path("loans/<int:loan_id>/prepay/", make_prepayment, name="make_prepayment"),
+    path(
+        "loans/<int:loan_id>/partial-pay/",
+        make_partial_payment,
+        name="make_partial_payment",
+    ),
     path(
         "loans/<int:loan_id>/schedule/", EMIScheduleView.as_view(), name="emi_schedule"
     ),

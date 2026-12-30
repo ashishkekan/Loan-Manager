@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.models import KYCDocument
+from accounts.services import extract_kyc_data
 from loans.access import staff_area
 from loans.models import (
     ApprovalHistory,
@@ -18,20 +19,27 @@ from loans.models import (
     LoanApproval,
     LoanDocument,
     SettlementQuote,
+    SettlementApproval,
 )
+from accounts.tenant import scope_loans
 from loans.services.advanced import (
+    calculate_late_charge,
     create_settlement_quote,
     get_or_create_collection_case,
+    overdue_rows,
     record_collection_activity,
     transition_approval,
 )
+from payments.models import Payment
 
 User = get_user_model()
 
 
 @staff_area("collections")
 def collections_dashboard(request):
-    loans = Loan.objects.select_related("user").filter(status__in=["active", "default"])
+    loans = scope_loans(Loan.objects.select_related("user"), request.user).filter(
+        status__in=["active", "default"]
+    )
     cases = []
     for loan in loans:
         cases.append(get_or_create_collection_case(loan))
@@ -67,11 +75,15 @@ def collection_activity(request, case_id):
 
 @staff_area("approval")
 def approvals_dashboard(request):
-    for loan in Loan.objects.all():
+    for loan in scope_loans(Loan.objects.all(), request.user):
         LoanApproval.objects.get_or_create(loan=loan)
-    approvals = LoanApproval.objects.select_related(
-        "loan", "loan__user", "assigned_to"
-    ).order_by("status", "-updated_at")
+    approvals = (
+        LoanApproval.objects.filter(
+            loan__in=scope_loans(Loan.objects.all(), request.user)
+        )
+        .select_related("loan", "loan__user", "assigned_to")
+        .order_by("status", "-updated_at")
+    )
     return render(request, "loans/approvals_dashboard.html", {"approvals": approvals})
 
 
@@ -130,12 +142,38 @@ def kyc_upload(request):
         ):
             messages.error(request, "Document type, title and file are required.")
         else:
+            number = request.POST.get("document_number", "").strip()
+            duplicate = (
+                KYCDocument.objects.filter(
+                    user=request.user,
+                    doc_type=request.POST["doc_type"],
+                    document_number=number,
+                )
+                .exclude(document_number="")
+                .filter(status__in=["pending", "verified"])
+                .exists()
+            )
+            if duplicate:
+                messages.error(
+                    request,
+                    "A pending or verified document with this number already exists.",
+                )
+                return redirect("kyc_upload")
+            extracted = extract_kyc_data(uploaded)
+            uploaded.seek(0)
             KYCDocument.objects.create(
                 user=request.user,
                 doc_type=request.POST["doc_type"],
                 title=request.POST["title"],
-                document_number=request.POST.get("document_number", ""),
+                document_number=number,
                 file=uploaded,
+                extracted_data={
+                    **extracted,
+                    "document_type": request.POST["doc_type"],
+                    "document_number_masked": (
+                        "*" * max(0, len(number) - 4) + number[-4:] if number else ""
+                    ),
+                },
             )
             messages.success(request, "KYC document uploaded for review.")
             return redirect("kyc_upload")
@@ -176,9 +214,59 @@ def kyc_review(request, document_id):
 
 @staff_area("reports")
 def operations_dashboard(request):
-    loans = Loan.objects.all()
-    approvals = LoanApproval.objects.all()
-    cases = CollectionCase.objects.all()
+    loans = scope_loans(Loan.objects.all(), request.user)
+    approvals = LoanApproval.objects.filter(loan__in=loans)
+    cases = CollectionCase.objects.filter(loan__in=loans)
+    collected = Payment.objects.filter(status="paid").aggregate(total=Sum("amount"))[
+        "total"
+    ] or Decimal("0")
+    overdue_amount = Decimal("0")
+    for loan in loans:
+        for row in overdue_rows(loan):
+            overdue_amount += (
+                row["total_debit"]
+                + calculate_late_charge(loan, row["due_date"], row["total_debit"])[
+                    "total"
+                ]
+            )
+    expected_collection = collected + overdue_amount
+    loan_types = [
+        (label, loans.filter(loan_type=value).count())
+        for value, label in Loan.LOAN_TYPE_CHOICES
+    ]
+    risk_grades = [
+        (grade, sum(loan.risk_grade == grade for loan in loans))
+        for grade in ["A", "B", "C", "D"]
+    ]
+    branch_performance = []
+    for branch in set(
+        loan.user.profile.branch
+        for loan in loans
+        if getattr(loan.user, "profile", None) and loan.user.profile.branch
+    ):
+        branch_loans = [
+            loan for loan in loans if loan.user.profile.branch_id == branch.id
+        ]
+        branch_performance.append(
+            (
+                branch.name,
+                len(branch_loans),
+                sum((loan.current_balance for loan in branch_loans), Decimal("0")),
+            )
+        )
+    employee_performance = []
+    for employee in User.objects.filter(
+        profile__role__in=[
+            "loan_officer",
+            "credit_manager",
+            "collection_officer",
+            "finance_officer",
+        ]
+    ):
+        assigned = LoanApproval.objects.filter(assigned_to=employee).count()
+        employee_performance.append(
+            (employee.username, employee.profile.get_role_display(), assigned)
+        )
     return render(
         request,
         "loans/operations_dashboard.html",
@@ -195,6 +283,29 @@ def operations_dashboard(request):
             "approved_loans": approvals.filter(
                 status__in=["approved", "disbursed"]
             ).count(),
+            "recovery_rate": (
+                round(float(collected / expected_collection * 100), 2)
+                if expected_collection
+                else 0
+            ),
+            "collection_efficiency": round(
+                float(
+                    collected
+                    / (
+                        sum(
+                            (loan.total_disbursed_amount for loan in loans),
+                            Decimal("0"),
+                        )
+                        or Decimal("1")
+                    )
+                    * 100
+                ),
+                2,
+            ),
+            "loan_types": loan_types,
+            "risk_grades": risk_grades,
+            "branch_performance": branch_performance,
+            "employee_performance": employee_performance,
             "dpd": [
                 (bucket, cases.filter(dpd_bucket=bucket).count())
                 for bucket in ["current", "1-30", "31-60", "61-90", "90+"]
@@ -205,7 +316,7 @@ def operations_dashboard(request):
 
 @staff_area("settlements")
 def settlement_quote(request, loan_id):
-    loan = get_object_or_404(Loan, pk=loan_id)
+    loan = get_object_or_404(scope_loans(Loan.objects.all(), request.user), pk=loan_id)
     quote = None
     if request.method == "POST":
         try:
@@ -225,6 +336,47 @@ def settlement_quote(request, loan_id):
     return render(
         request, "loans/settlement_quote.html", {"loan": loan, "quote": quote}
     )
+
+
+@staff_area("settlements")
+@require_POST
+def review_settlement(request, quote_id):
+    quote = get_object_or_404(
+        SettlementQuote.objects.select_related("loan").filter(
+            loan__in=scope_loans(Loan.objects.all(), request.user)
+        ),
+        pk=quote_id,
+    )
+    action = request.POST.get("action")
+    approval, _ = SettlementApproval.objects.get_or_create(
+        quote=quote, defaults={"requested_by": request.user}
+    )
+    if action not in {"approve", "reject", "apply"}:
+        messages.error(request, "Invalid settlement action.")
+    elif action == "approve":
+        approval.status = "approved"
+        approval.reviewed_by = request.user
+        approval.comments = request.POST.get("comments", "")
+        approval.save()
+        quote.status = "official"
+        quote.save(update_fields=["status"])
+        messages.success(request, "Settlement quote approved as official.")
+    elif action == "reject":
+        approval.status = "rejected"
+        approval.reviewed_by = request.user
+        approval.comments = request.POST.get("comments", "")
+        approval.save()
+        messages.success(request, "Settlement approval rejected.")
+    elif approval.status != "approved":
+        messages.error(request, "Only an approved settlement can be applied.")
+    else:
+        approval.status = "applied"
+        approval.reviewed_by = request.user
+        approval.save(update_fields=["status", "reviewed_by", "updated_at"])
+        quote.status = "accepted"
+        quote.save(update_fields=["status"])
+        messages.success(request, "Settlement marked as applied.")
+    return redirect("settlement_quote", loan_id=quote.loan_id)
 
 
 @staff_area("documents")

@@ -4,6 +4,41 @@ from django.urls import path
 from loans.themes import save_theme
 
 from loans.report_views import admin_reports, export_admin_report
+from loans.advanced_report_views import advanced_reports, export_advanced_report
+from loans.restructuring_views import (
+    create_writeoff,
+    loan_restructure,
+    restructuring_sanction_letter,
+    review_loan_restructure,
+    review_writeoff,
+)
+from loans.next_features_views import (
+    create_field_visit,
+    create_legal_case,
+    create_repossession,
+    mobile_dashboard,
+    offline_collection_sync,
+    refinance_request,
+    review_refinance_request,
+    review_topup_request,
+    save_push_subscription,
+    legal_recovery,
+    topup_request,
+)
+from loans.loan_application_views import application_detail
+from loans.servicing_views import (
+    servicing_dashboard,
+    bounce_payment,
+    reverse_payment,
+    create_interest_adjustment,
+    closure_request,
+    renewal_request,
+    save_consent,
+    loan_statement,
+    payment_receipt,
+    record_writeoff_recovery,
+    save_allocation_rules,
+)
 from loans.views import (
     LoanCompareView,
     LoanCreateView,
@@ -49,6 +84,41 @@ urlpatterns = [
     path("appearance/save/", save_theme, name="save_theme"),
     path("loans/", LoanListView.as_view(), name="loan_list"),
     path("loans/create/", LoanCreateView.as_view(), name="create_loan"),
+    path("applications/new/", application_detail, name="loan_application_new"),
+    path(
+        "applications/<int:application_id>/",
+        application_detail,
+        name="loan_application_detail",
+    ),
+    path("loans/<int:loan_id>/servicing/", servicing_dashboard, name="loan_servicing"),
+    path("payments/<int:payment_id>/bounce/", bounce_payment, name="bounce_payment"),
+    path("payments/<int:payment_id>/reverse/", reverse_payment, name="reverse_payment"),
+    path(
+        "loans/<int:loan_id>/interest-adjustment/",
+        create_interest_adjustment,
+        name="create_interest_adjustment",
+    ),
+    path(
+        "loans/<int:loan_id>/closure-request/", closure_request, name="closure_request"
+    ),
+    path(
+        "loans/<int:loan_id>/renewal-request/", renewal_request, name="renewal_request"
+    ),
+    path("loans/<int:loan_id>/consent/", save_consent, name="save_consent"),
+    path("loans/<int:loan_id>/statement.csv", loan_statement, name="loan_statement"),
+    path(
+        "payments/<int:payment_id>/receipt.pdf", payment_receipt, name="payment_receipt"
+    ),
+    path(
+        "loans/<int:loan_id>/writeoff-recovery/",
+        record_writeoff_recovery,
+        name="record_writeoff_recovery",
+    ),
+    path(
+        "loans/<int:loan_id>/allocation-rules/",
+        save_allocation_rules,
+        name="save_allocation_rules",
+    ),
     path("loans/compare/", LoanCompareView.as_view(), name="loan_compare"),
     path("loans/<int:pk>/", LoanDetailView.as_view(), name="loan_detail"),
     path("loans/<int:pk>/delete/", LoanDeleteView.as_view(), name="delete_loan"),
@@ -217,6 +287,60 @@ urlpatterns = [
         name="activity_logs_dashboard",
     ),
     path("reports/", admin_reports, name="admin_reports"),
+    path("reports/advanced/", advanced_reports, name="advanced_reports"),
+    path(
+        "reports/advanced/<str:report_key>/<str:format>/",
+        export_advanced_report,
+        name="export_advanced_report",
+    ),
+    path("loans/<int:loan_id>/restructure/", loan_restructure, name="loan_restructure"),
+    path(
+        "restructure/<int:request_id>/review/",
+        review_loan_restructure,
+        name="review_loan_restructure",
+    ),
+    path(
+        "restructure/<int:request_id>/sanction-letter/",
+        restructuring_sanction_letter,
+        name="restructuring_sanction_letter",
+    ),
+    path("loans/<int:loan_id>/writeoff/", create_writeoff, name="create_writeoff"),
+    path("writeoff/<int:writeoff_id>/review/", review_writeoff, name="review_writeoff"),
+    path("loans/<int:loan_id>/topup/", topup_request, name="topup_request"),
+    path("loans/<int:loan_id>/refinance/", refinance_request, name="refinance_request"),
+    path(
+        "topup/<int:request_id>/review/",
+        review_topup_request,
+        name="review_topup_request",
+    ),
+    path(
+        "refinance/<int:request_id>/review/",
+        review_refinance_request,
+        name="review_refinance_request",
+    ),
+    path("legal-recovery/", legal_recovery, name="legal_recovery"),
+    path(
+        "loans/<int:loan_id>/legal-case/", create_legal_case, name="create_legal_case"
+    ),
+    path(
+        "loans/<int:loan_id>/field-visit/",
+        create_field_visit,
+        name="create_field_visit",
+    ),
+    path(
+        "loans/<int:loan_id>/repossession/",
+        create_repossession,
+        name="create_repossession",
+    ),
+    path("mobile/", mobile_dashboard, name="mobile_dashboard"),
+    path(
+        "mobile/push-subscription/",
+        save_push_subscription,
+        name="save_push_subscription",
+    ),
+    path(
+        "mobile/offline-sync/", offline_collection_sync, name="offline_collection_sync"
+    ),
     path(
         "reports/export/<str:report_type>/<str:format>/",
         export_admin_report,

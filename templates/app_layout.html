@@ -15,10 +15,14 @@
             <a href="{% url 'documents_dashboard' %}" class="nav-item"><i class="fas fa-folder-open"></i> Documents</a>
             <a href="{% url 'kyc_upload' %}" class="nav-item"><i class="fas fa-id-card"></i> KYC documents</a>
             <a href="{% url 'marketplace' %}" class="nav-item"><i class="fas fa-store"></i> Marketplace</a>
+            <a href="{% url 'investor_portfolio' %}" class="nav-item"><i class="fas fa-wallet"></i> Investor portfolio</a>
+            <a href="{% url 'mobile_dashboard' %}" class="nav-item"><i class="fas fa-mobile-screen"></i> Mobile workspace</a>
             {% if request.user.is_staff %}
             <div class="nav-label">MANAGEMENT</div>
             <a href="{% url 'admin_users' %}" class="nav-item"><i class="fas fa-users"></i> Users</a>
             <a href="{% url 'admin_banks' %}" class="nav-item"><i class="fas fa-building-columns"></i> Bank accounts</a>
+            <a href="{% url 'loan_application_new' %}" class="nav-item"><i class="fas fa-file-signature"></i> Loan application</a>
+            {% if request.user.is_staff or request.user.profile.role == 'finance_officer' or request.user.profile.role == 'auditor' %}<a href="{% url 'accounting_dashboard' %}" class="nav-item"><i class="fas fa-book"></i> Accounting</a>{% endif %}
             <a href="{% url 'admin_reports' %}" class="nav-item"><i class="fas fa-chart-column"></i> Reports</a>
             <a href="{% url 'activity_logs_dashboard' %}" class="nav-item"><i class="fas fa-clock-rotate-left"></i> Activity log</a>
             <a href="{% url 'approvals_dashboard' %}" class="nav-item"><i class="fas fa-list-check"></i> Loan approvals</a>
@@ -26,6 +30,7 @@
             <a href="{% url 'kyc_dashboard' %}" class="nav-item"><i class="fas fa-user-shield"></i> KYC review</a>
             <a href="{% url 'operations_dashboard' %}" class="nav-item"><i class="fas fa-chart-line"></i> Operations metrics</a>
             <a href="{% url 'investor_dashboard' %}" class="nav-item"><i class="fas fa-wallet"></i> Investors</a>
+            <a href="{% url 'legal_recovery' %}" class="nav-item"><i class="fas fa-scale-balanced"></i> Legal &amp; recovery</a>
             {% endif %}
             <div class="nav-label">PREFERENCES</div>
             <a href="{% url 'notifications_dashboard' %}" class="nav-item"><i class="fas fa-bell"></i> Notifications {% if header_unread_notifications %}<span class="notification-badge">{{ header_unread_notifications }}</span>{% endif %}</a>

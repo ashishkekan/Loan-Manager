@@ -19,6 +19,7 @@
         </div>
     </div>
 {% endif %}
+<div class="glass-card" style="padding:16px;margin-bottom:20px"><form method="get" style="display:flex;gap:10px;flex-wrap:wrap"><select name="loan_type" class="form-input"><option value="">All loan types</option>{% for value,label in loan_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select><input name="min_rate" type="number" step="0.01" placeholder="Minimum rate" class="form-input"><input name="max_tenure" type="number" placeholder="Max tenure years" class="form-input"><button class="btn btn-outline">Filter opportunities</button></form></div>
 <div class="opportunities-grid">
     {% for loan in opportunities %}
     <div class="opp-card glass-card reveal">
@@ -33,6 +34,7 @@
             <span class="opp-rate-val">{{ loan.interest_rate }}%</span>
             <span class="opp-rate-label">Annual interest rate</span>
         </div>
+        <div class="opp-details"><div><span>Risk grade:</span> <strong>{{ loan.risk_grade }}</strong></div><div><span>Expected return:</span> <strong>{{ loan.expected_investor_return }}%</strong></div></div>
         <div class="opp-details">
             <div><span>Seeking:</span> <strong>₹{{ loan.amount|floatformat:0 }}</strong></div>
             <div><span>Funded:</span> <strong>₹{{ loan.funded_amount|floatformat:0 }}</strong></div>

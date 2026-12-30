@@ -18,7 +18,150 @@ from loans.models import (
     LoanApproval,
     SettlementQuote,
     InvestorPayout,
+    ApprovalChecklistItem,
+    RateRevision,
+    LoanTopUpRequest,
+    RefinanceRequest,
+    LegalCase,
+    FieldVisit,
+    RepossessionCase,
+    SettlementApproval,
+    PushSubscription,
+    OfflineCollectionEntry,
+    LedgerAccount,
+    JournalEntry,
+    JournalLine,
+    BankTransaction,
+    TaxEntry,
+    LoanApplication,
+    ApplicationParty,
+    ApplicationChecklistItem,
+    CreditAppraisal,
+    SanctionVersion,
+    DisbursementChecklistItem,
+    DisbursementTranche,
+    SettlementPolicy,
+    WriteOffRecovery,
+    CollectionStrategy,
 )
+
+
+@admin.register(
+    LoanTopUpRequest,
+    RefinanceRequest,
+    LegalCase,
+    FieldVisit,
+    RepossessionCase,
+    SettlementApproval,
+    PushSubscription,
+    OfflineCollectionEntry,
+)
+class NextFeatureAdmin(admin.ModelAdmin):
+    list_display = ("id", "created_at")
+    readonly_fields = ("created_at",)
+
+
+@admin.register(LedgerAccount)
+class LedgerAccountAdmin(admin.ModelAdmin):
+    list_display = ("company", "code", "name", "account_type", "active")
+    list_filter = ("account_type", "active", "company")
+    search_fields = ("code", "name")
+
+
+@admin.register(JournalEntry)
+class JournalEntryAdmin(admin.ModelAdmin):
+    list_display = (
+        "company",
+        "entry_date",
+        "reference",
+        "description",
+        "status",
+        "created_by",
+    )
+    list_filter = ("status", "company", "entry_date")
+    search_fields = ("reference", "description")
+
+
+@admin.register(JournalLine)
+class JournalLineAdmin(admin.ModelAdmin):
+    list_display = ("entry", "account", "debit", "credit")
+    list_filter = ("account",)
+
+
+@admin.register(BankTransaction)
+class BankTransactionAdmin(admin.ModelAdmin):
+    list_display = (
+        "company",
+        "transaction_date",
+        "reference",
+        "amount",
+        "direction",
+        "status",
+    )
+    list_filter = ("status", "direction", "company")
+    search_fields = ("reference", "description")
+
+
+@admin.register(TaxEntry)
+class TaxEntryAdmin(admin.ModelAdmin):
+    list_display = (
+        "company",
+        "tax_type",
+        "tax_date",
+        "taxable_amount",
+        "tax_amount",
+        "status",
+    )
+    list_filter = ("tax_type", "status", "company")
+
+
+@admin.register(LoanApplication)
+class LoanApplicationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "applicant",
+        "loan_type",
+        "requested_amount",
+        "status",
+        "source",
+        "created_at",
+    )
+    list_filter = ("status", "loan_type", "source")
+    search_fields = ("loan_name", "applicant__username", "applicant__email")
+
+
+@admin.register(ApplicationParty)
+class ApplicationPartyAdmin(admin.ModelAdmin):
+    list_display = ("application", "party_type", "name", "kyc_status")
+    list_filter = ("party_type", "kyc_status")
+
+
+@admin.register(
+    ApplicationChecklistItem,
+    CreditAppraisal,
+    SanctionVersion,
+    DisbursementChecklistItem,
+    DisbursementTranche,
+)
+class OriginationAdmin(admin.ModelAdmin):
+    list_display = ("id",)
+
+
+@admin.register(SettlementPolicy)
+class SettlementPolicyAdmin(admin.ModelAdmin):
+    list_display = ("max_discount_percent", "requires_approval_above_percent", "active")
+
+
+@admin.register(WriteOffRecovery)
+class WriteOffRecoveryAdmin(admin.ModelAdmin):
+    list_display = ("write_off", "recovery_date", "amount", "created_by")
+    list_filter = ("recovery_date",)
+
+
+@admin.register(CollectionStrategy)
+class CollectionStrategyAdmin(admin.ModelAdmin):
+    list_display = ("risk_grade", "dpd_bucket", "action", "escalation_level", "active")
+    list_filter = ("risk_grade", "dpd_bucket", "active")
 
 
 @admin.register(LoanApproval)
@@ -84,6 +227,26 @@ class SettlementQuoteAdmin(admin.ModelAdmin):
 class InvestorPayoutAdmin(admin.ModelAdmin):
     list_display = ("investment", "amount", "payout_date", "status", "reference")
     list_filter = ("status",)
+
+
+@admin.register(RateRevision)
+class RateRevisionAdmin(admin.ModelAdmin):
+    list_display = ("loan", "interest_rate", "effective_from", "reason", "created_by")
+    list_filter = ("effective_from",)
+    search_fields = ("loan__loan_name", "loan__user__username")
+
+
+@admin.register(ApprovalChecklistItem)
+class ApprovalChecklistItemAdmin(admin.ModelAdmin):
+    list_display = (
+        "approval",
+        "title",
+        "required",
+        "status",
+        "verified_by",
+        "verified_at",
+    )
+    list_filter = ("status", "required")
 
 
 class LoanDisbursementInline(admin.TabularInline):

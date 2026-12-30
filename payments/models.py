@@ -12,6 +12,8 @@ class Payment(models.Model):
         ("paid", "Paid"),
         ("pending", "Pending"),
         ("overdue", "Overdue"),
+        ("bounced", "Bounced"),
+        ("reversed", "Reversed"),
     ]
 
     PAYMENT_MODE_CHOICES = [
@@ -36,6 +38,9 @@ class Payment(models.Model):
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     principal_component = models.DecimalField(max_digits=15, decimal_places=2)
     interest_component = models.DecimalField(max_digits=15, decimal_places=2)
+    late_fee_component = models.DecimalField(
+        max_digits=15, decimal_places=2, default=Decimal("0.00")
+    )
     balance_after = models.DecimalField(
         max_digits=15,
         decimal_places=2,
@@ -57,6 +62,10 @@ class Payment(models.Model):
         max_digits=15, decimal_places=2, default=Decimal("0.00")
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    bounce_charge = models.DecimalField(
+        max_digits=15, decimal_places=2, default=Decimal("0.00")
+    )
+    reversal_reason = models.TextField(blank=True)
 
     class Meta:
         ordering = ["payment_number"]
@@ -113,3 +122,61 @@ class Prepayment(models.Model):
 
     def __str__(self):
         return f"Prepayment ₹{self.amount} — {self.loan.loan_name}"
+
+
+class PartialPayment(models.Model):
+    request_key = models.CharField(max_length=64, unique=True, editable=False)
+    loan = models.ForeignKey(
+        "loans.Loan", on_delete=models.CASCADE, related_name="partial_payments"
+    )
+    payment_number = models.PositiveIntegerField()
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    fee_component = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    interest_component = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    principal_component = models.DecimalField(
+        max_digits=15, decimal_places=2, default=0
+    )
+    payment_date = models.DateField()
+    payment_mode = models.CharField(max_length=20, default="manual")
+    status = models.CharField(
+        max_length=20,
+        choices=[("paid", "Paid"), ("reversed", "Reversed")],
+        default="paid",
+    )
+    remarks = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-payment_date", "-id"]
+        indexes = [
+            models.Index(fields=["loan", "payment_number"]),
+            models.Index(fields=["loan", "status"]),
+        ]
+
+
+class PaymentAllocationRule(models.Model):
+    loan = models.ForeignKey(
+        "loans.Loan",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="allocation_rules",
+    )
+    priority = models.PositiveSmallIntegerField(default=1)
+    component = models.CharField(
+        max_length=20,
+        choices=[
+            ("penalty", "Penalty"),
+            ("interest", "Interest"),
+            ("principal", "Principal"),
+        ],
+    )
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["priority"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["loan", "component"], name="unique_payment_allocation_component"
+            )
+        ]

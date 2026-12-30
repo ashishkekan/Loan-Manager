@@ -1,0 +1,9 @@
+{% extends "app_layout.html" %}
+{% load humanize static %}
+{% block title %}Mobile borrower dashboard — NexusLoan{% endblock %}
+{% block app_content %}
+<div class="page-header"><div><span class="eyebrow">MOBILE WORKSPACE</span><h1 class="page-title">My loans</h1><p class="page-subtitle">Mobile-ready repayments, documents and offline collection sync.</p></div><button class="btn btn-primary" id="installPwa">Install app</button></div>
+<div class="metric-grid">{% for loan in loans %}<article class="metric-card"><span>{{ loan.loan_name }}</span><strong>₹{{ loan.current_balance|floatformat:2|intcomma }}</strong><small>EMI ₹{{ loan.emi|floatformat:2|intcomma }} · {{ loan.get_status_display }}</small><p><a href="{% url 'loan_detail' loan.pk %}">Open loan</a> · <a href="{% url 'topup_request' loan.pk %}">Top-up</a> · <a href="{% url 'refinance_request' loan.pk %}">Refinance</a></p></article>{% empty %}<p>No loans found.</p>{% endfor %}</div>
+<section class="panel"><header class="panel-heading"><h2>Offline collection entry</h2></header><form id="offlineCollectionForm" class="panel-pad stack-form"><label>Loan<select class="form-input" name="loan_id" required>{% for loan in loans %}<option value="{{ loan.pk }}">{{ loan.loan_name }}</option>{% endfor %}</select></label><label>Installment period<input class="form-input" type="number" name="period" min="1" required></label><label>Amount<input class="form-input" type="number" name="amount" min="0.01" step="0.01" required></label><label>Date<input class="form-input" type="date" name="collection_date" required></label><label>Remarks<textarea class="form-input" name="remarks"></textarea></label><button class="btn btn-primary">Save offline / sync</button><p id="offlineStatus" class="text-muted"></p></form></section>
+{% endblock %}
+{% block extra_scripts %}<script src="{% static 'js/pwa.js' %}"></script>{% endblock %}

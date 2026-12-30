@@ -1,0 +1,6 @@
+{% extends 'app_layout.html' %}
+{% block title %}Collection calendar — NexusLoan{% endblock %}
+{% block app_content %}
+<div class="page-header"><div><span class="eyebrow">COLLECTION OPERATIONS</span><h1 class="page-title">Collection follow-up calendar</h1><p class="page-subtitle">Upcoming EMIs and promise-to-pay follow-ups in one queue.</p></div><a class="btn btn-outline" href="{% url 'dashboard' %}">Back to dashboard</a></div>
+<section class="panel"><div class="table-responsive"><table class="data-table"><thead><tr><th>Date</th><th>Loan</th><th>Activity</th><th>Action</th></tr></thead><tbody>{% for item in items %}<tr><td>{{ item.date|date:'d M Y' }}</td><td>{{ item.title }}</td><td>{{ item.kind }}</td><td><a href="{{ item.url }}">Open loan ↗</a></td></tr>{% empty %}<tr><td colspan="4">No upcoming collections or follow-ups.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

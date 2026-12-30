@@ -17,12 +17,15 @@ ROLE_PERMISSIONS = {
 def can_access(user, area):
     if not user.is_authenticated:
         return False
-    if user.is_superuser or user.is_staff:
+    if user.is_superuser:
         return True
     try:
-        return area in ROLE_PERMISSIONS.get(user.profile.role, set())
+        role = user.profile.role
+        if user.is_staff and role == "guest":
+            return True
+        return area in ROLE_PERMISSIONS.get(role, set())
     except AttributeError:
-        return False
+        return user.is_staff
 
 
 def staff_area(area):

@@ -1,1 +1,21 @@
-{% extends 'app_layout.html' %}{% block title %}Operations metrics{% endblock %}{% block app_content %}<div class="page-header"><div><h1>Operations dashboard</h1><p class="text-muted">Portfolio, recovery and approval KPIs.</p></div></div><div class="summary-grid"><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Loans</span><span class="sc-value">{{ total_loans }}</span></div></div><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Active</span><span class="sc-value">{{ active_loans }}</span></div></div><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Disbursed</span><span class="sc-value">₹{{ total_disbursed }}</span></div></div><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Outstanding</span><span class="sc-value">₹{{ total_outstanding }}</span></div></div><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Overdue cases</span><span class="sc-value">{{ overdue_cases }}</span></div></div><div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Approved</span><span class="sc-value">{{ approved_loans }}</span></div></div></div><div class="glass-card" style="padding:24px"><h3>DPD buckets</h3><table class="data-table"><tbody>{% for bucket,count in dpd %}<tr><td>{{ bucket }}</td><td>{{ count }}</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
+{% extends 'app_layout.html' %}
+{% block title %}Operations metrics{% endblock %}
+{% block app_content %}
+<div class="page-header"><div><h1>Operations dashboard</h1><p class="text-muted">Portfolio, recovery, approval and branch KPIs.</p></div></div>
+<div class="summary-grid">
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Loans</span><span class="sc-value">{{ total_loans }}</span></div></div>
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Active</span><span class="sc-value">{{ active_loans }}</span></div></div>
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Disbursed</span><span class="sc-value">₹{{ total_disbursed }}</span></div></div>
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Outstanding</span><span class="sc-value">₹{{ total_outstanding }}</span></div></div>
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Overdue cases</span><span class="sc-value">{{ overdue_cases }}</span></div></div>
+  <div class="summary-card glass-card"><div class="sc-info"><span class="sc-label">Approved</span><span class="sc-value">{{ approved_loans }}</span></div></div>
+</div>
+<div class="glass-card" style="padding:24px">
+  <h3>Recovery metrics</h3><p>Recovery rate: <strong>{{ recovery_rate }}%</strong> · Collection efficiency: <strong>{{ collection_efficiency }}%</strong></p>
+  <h3>DPD buckets</h3><table class="data-table"><tbody>{% for bucket,count in dpd %}<tr><td>{{ bucket }}</td><td>{{ count }}</td></tr>{% endfor %}</tbody></table>
+  <h3>Risk heatmap</h3><table class="data-table"><tbody>{% for grade,count in risk_grades %}<tr><td>Grade {{ grade }}</td><td>{{ count }} loans</td></tr>{% endfor %}</tbody></table>
+  <h3>Loan-type portfolio</h3><table class="data-table"><tbody>{% for label,count in loan_types %}<tr><td>{{ label }}</td><td>{{ count }} loans</td></tr>{% endfor %}</tbody></table>
+  <h3>Branch performance</h3><table class="data-table"><thead><tr><th>Branch</th><th>Loans</th><th>Outstanding</th></tr></thead><tbody>{% for name,count,balance in branch_performance %}<tr><td>{{ name }}</td><td>{{ count }}</td><td>₹{{ balance }}</td></tr>{% empty %}<tr><td colspan="3">No branches assigned.</td></tr>{% endfor %}</tbody></table>
+  <h3>Employee workload</h3><table class="data-table"><thead><tr><th>Employee</th><th>Role</th><th>Assigned approvals</th></tr></thead><tbody>{% for username,role,assigned in employee_performance %}<tr><td>{{ username }}</td><td>{{ role }}</td><td>{{ assigned }}</td></tr>{% empty %}<tr><td colspan="3">No specialized employees assigned.</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endblock %}

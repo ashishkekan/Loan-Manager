@@ -25,6 +25,21 @@ from accounts.views import custom_logout
 from loans.views import protected_media
 
 urlpatterns = [
+    path(
+        "manifest.webmanifest",
+        TemplateView.as_view(
+            template_name="manifest.webmanifest",
+            content_type="application/manifest+json",
+        ),
+        name="pwa_manifest",
+    ),
+    path(
+        "sw.js",
+        TemplateView.as_view(
+            template_name="sw.js", content_type="application/javascript"
+        ),
+        name="service_worker",
+    ),
     path("media/<path:path>", protected_media, name="protected_media"),
     path("admin/", admin.site.urls),
     path("", TemplateView.as_view(template_name="index.html"), name="home"),
@@ -35,4 +50,5 @@ urlpatterns = [
     path("", include("dashboard.urls")),
     path("", include("marketplace.urls")),
     path("operations/", include("loans.advanced_urls")),
+    path("portal/", include("loans.portal_urls")),
 ]

@@ -75,6 +75,16 @@ class Loan(models.Model):
     total_interest_paid = models.DecimalField(
         max_digits=15, decimal_places=2, default=0
     )
+    restructure_anchor_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Next due-date anchor after an approved schedule restructuring.",
+    )
+    restructure_anchor_period = models.PositiveIntegerField(
+        default=0,
+        help_text="Last historical installment number before the new schedule anchor.",
+    )
+    restructure_version = models.PositiveIntegerField(default=0)
 
     is_public = models.BooleanField(
         default=False, help_text="Make visible to lenders for investment"
@@ -91,6 +101,16 @@ class Loan(models.Model):
 
     def __str__(self):
         return f"{self.loan_name} — {self.user.get_full_name()}"
+
+    def effective_interest_rate(self, as_of=None):
+        revision = (
+            self.rate_revisions.filter(
+                effective_from__lte=as_of or timezone.localdate()
+            )
+            .order_by("-effective_from", "-id")
+            .first()
+        )
+        return revision.interest_rate if revision else self.interest_rate
 
     def save(self, *args, **kwargs):
         if not self.first_emi_date:
@@ -192,6 +212,26 @@ class Loan(models.Model):
         if s >= 40:
             return ("Fair", "warn")
         return ("Poor", "danger")
+
+    @property
+    def risk_grade(self):
+        try:
+            score = self.user.profile.credit_score
+        except AttributeError:
+            score = 650
+        if self.status == "default" or self.is_overdue:
+            return "D"
+        if score >= 750 and self.health_score >= 80:
+            return "A"
+        if score >= 700 and self.health_score >= 60:
+            return "B"
+        if score >= 650:
+            return "C"
+        return "D"
+
+    @property
+    def expected_investor_return(self):
+        return self.interest_rate
 
     def _expected_balance_at_month(self, month):
         _, periods_per_year = get_period_details(self.emi_frequency)
@@ -305,6 +345,343 @@ class LoanNote(models.Model):
 
     def __str__(self):
         return f"Note on {self.loan.loan_name}"
+
+
+class RateRevision(models.Model):
+    loan = models.ForeignKey(
+        Loan, on_delete=models.CASCADE, related_name="rate_revisions"
+    )
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2)
+    effective_from = models.DateField()
+    reason = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_rate_revisions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-effective_from", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["loan", "effective_from"], name="unique_loan_rate_revision_date"
+            )
+        ]
+
+
+class LoanRestructureRequest(models.Model):
+    TYPE_CHOICES = [
+        ("emi_reschedule", "EMI reschedule"),
+        ("tenure_extension", "Tenure extension"),
+        ("moratorium", "Moratorium"),
+        ("interest_revision", "Interest revision"),
+        ("combined", "Combined restructuring"),
+    ]
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("under_review", "Under review"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("applied", "Applied"),
+    ]
+    loan = models.ForeignKey(
+        Loan, on_delete=models.CASCADE, related_name="restructure_requests"
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="loan_restructure_requests",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_restructure_requests",
+    )
+    request_type = models.CharField(max_length=30, choices=TYPE_CHOICES)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    effective_date = models.DateField()
+    new_emi = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True
+    )
+    new_tenure_years = models.PositiveIntegerField(null=True, blank=True)
+    moratorium_periods = models.PositiveIntegerField(default=0)
+    new_interest_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    reason = models.TextField()
+    review_comments = models.TextField(blank=True)
+    old_terms = models.JSONField(default=dict, blank=True)
+    new_terms = models.JSONField(default=dict, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class LoanRestructureEvent(models.Model):
+    request = models.ForeignKey(
+        LoanRestructureRequest, on_delete=models.CASCADE, related_name="events"
+    )
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    action = models.CharField(max_length=30)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class WriteOffRecord(models.Model):
+    STATUS_CHOICES = [
+        ("proposed", "Proposed"),
+        ("approved", "Approved"),
+        ("applied", "Applied"),
+        ("reversed", "Reversed"),
+    ]
+    loan = models.OneToOneField(
+        Loan, on_delete=models.PROTECT, related_name="write_off"
+    )
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    write_off_date = models.DateField()
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="proposed")
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_write_offs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class LoanTopUpRequest(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("under_review", "Under review"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("disbursed", "Disbursed"),
+    ]
+    loan = models.ForeignKey(
+        Loan, on_delete=models.PROTECT, related_name="topup_requests"
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="topup_requests",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="submitted"
+    )
+    requested_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    approved_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True
+    )
+    purpose = models.TextField()
+    reason = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_topups",
+    )
+    review_comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class RefinanceRequest(models.Model):
+    STATUS_CHOICES = LoanTopUpRequest.STATUS_CHOICES
+    source_loan = models.ForeignKey(
+        Loan, on_delete=models.PROTECT, related_name="refinance_outgoing"
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="refinance_requests",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="submitted"
+    )
+    proposed_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    proposed_tenure_years = models.PositiveIntegerField(null=True, blank=True)
+    settlement_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    monthly_saving = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    new_lender_name = models.CharField(max_length=180, blank=True)
+    reason = models.TextField()
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_refinances",
+    )
+    review_comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class LegalCase(models.Model):
+    STATUS_CHOICES = [
+        ("notice_pending", "Notice pending"),
+        ("notice_sent", "Notice sent"),
+        ("legal_review", "Legal review"),
+        ("court_filed", "Court filed"),
+        ("resolved", "Resolved"),
+        ("withdrawn", "Withdrawn"),
+    ]
+    loan = models.OneToOneField(
+        Loan, on_delete=models.PROTECT, related_name="legal_case"
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="legal_cases",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="notice_pending"
+    )
+    notice_type = models.CharField(max_length=80, default="Demand notice")
+    notice_date = models.DateField(null=True, blank=True)
+    next_action_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class FieldVisit(models.Model):
+    STATUS_CHOICES = [
+        ("planned", "Planned"),
+        ("completed", "Completed"),
+        ("missed", "Missed"),
+    ]
+    loan = models.ForeignKey(
+        Loan, on_delete=models.CASCADE, related_name="field_visits"
+    )
+    officer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="field_visits"
+    )
+    visit_date = models.DateField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="planned")
+    location = models.CharField(max_length=255, blank=True)
+    outcome = models.TextField(blank=True)
+    promise_to_pay_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-visit_date", "-id"]
+
+
+class RepossessionCase(models.Model):
+    STATUS_CHOICES = [
+        ("identified", "Asset identified"),
+        ("notice", "Notice issued"),
+        ("scheduled", "Repossession scheduled"),
+        ("repossessed", "Repossessed"),
+        ("auctioned", "Auctioned"),
+        ("released", "Released"),
+    ]
+    loan = models.OneToOneField(
+        Loan, on_delete=models.PROTECT, related_name="repossession_case"
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="repossession_cases",
+    )
+    asset_description = models.TextField()
+    registration_number = models.CharField(max_length=80, blank=True)
+    estimated_value = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="identified"
+    )
+    scheduled_date = models.DateField(null=True, blank=True)
+    auction_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True
+    )
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class SettlementApproval(models.Model):
+    STATUS_CHOICES = [
+        ("submitted", "Submitted"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("applied", "Applied"),
+    ]
+    quote = models.OneToOneField(
+        "loans.SettlementQuote", on_delete=models.CASCADE, related_name="approval"
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="settlement_approval_requests",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="settlement_approvals",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="submitted"
+    )
+    comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ApprovalChecklistItem(models.Model):
+    approval = models.ForeignKey(
+        "LoanApproval", on_delete=models.CASCADE, related_name="checklist"
+    )
+    title = models.CharField(max_length=150)
+    required = models.BooleanField(default=True)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("pending", "Pending"),
+            ("verified", "Verified"),
+            ("not_applicable", "Not applicable"),
+        ],
+        default="pending",
+    )
+    notes = models.TextField(blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verified_approval_checklist_items",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
 
 
 class LoanDocument(models.Model):
@@ -513,6 +890,39 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.user}"
+
+
+class PushSubscription(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_subscriptions",
+    )
+    endpoint = models.URLField(unique=True)
+    p256dh = models.TextField()
+    auth = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class OfflineCollectionEntry(models.Model):
+    STATUS_CHOICES = [("queued", "Queued"), ("synced", "Synced"), ("failed", "Failed")]
+    request_key = models.CharField(max_length=64, unique=True)
+    collector = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="offline_collections",
+    )
+    loan = models.ForeignKey(
+        Loan, on_delete=models.PROTECT, related_name="offline_collections"
+    )
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    collection_date = models.DateField()
+    remarks = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="queued")
+    error_message = models.TextField(blank=True)
+    synced_payment_id = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class SupportTicket(models.Model):
@@ -867,11 +1277,33 @@ class SettlementQuote(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class SettlementPolicy(models.Model):
+    max_discount_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=20
+    )
+    requires_approval_above_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=10
+    )
+    active = models.BooleanField(default=True)
+
+
+class WriteOffRecovery(models.Model):
+    write_off = models.ForeignKey(
+        WriteOffRecord, on_delete=models.CASCADE, related_name="recoveries"
+    )
+    recovery_date = models.DateField()
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    payment_reference = models.CharField(max_length=120, blank=True)
+    remarks = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+
 class InvestorPayout(models.Model):
     investment = models.ForeignKey(
         Investment, on_delete=models.CASCADE, related_name="payouts"
     )
     amount = models.DecimalField(max_digits=15, decimal_places=2)
+    tax_withheld = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     payout_date = models.DateField()
     status = models.CharField(
         max_length=20,
@@ -880,3 +1312,576 @@ class InvestorPayout(models.Model):
     )
     reference = models.CharField(max_length=120, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class LedgerAccount(models.Model):
+    ACCOUNT_TYPES = [
+        ("asset", "Asset"),
+        ("liability", "Liability"),
+        ("equity", "Equity"),
+        ("income", "Income"),
+        ("expense", "Expense"),
+    ]
+    company = models.ForeignKey(
+        "accounts.Company",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="ledger_accounts",
+    )
+    code = models.CharField(max_length=30)
+    name = models.CharField(max_length=120)
+    account_type = models.CharField(max_length=20, choices=ACCOUNT_TYPES)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "code"], name="unique_ledger_account_company_code"
+            )
+        ]
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+
+class JournalEntry(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("posted", "Posted"),
+        ("reversed", "Reversed"),
+    ]
+    company = models.ForeignKey(
+        "accounts.Company",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="journal_entries",
+    )
+    entry_date = models.DateField()
+    reference = models.CharField(max_length=120, blank=True)
+    description = models.CharField(max_length=255)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="journal_entries",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class JournalLine(models.Model):
+    entry = models.ForeignKey(
+        JournalEntry, on_delete=models.CASCADE, related_name="lines"
+    )
+    account = models.ForeignKey(
+        LedgerAccount, on_delete=models.PROTECT, related_name="journal_lines"
+    )
+    debit = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    credit = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    description = models.CharField(max_length=255, blank=True)
+
+
+class BankTransaction(models.Model):
+    STATUS_CHOICES = [
+        ("unmatched", "Unmatched"),
+        ("matched", "Matched"),
+        ("ignored", "Ignored"),
+    ]
+    company = models.ForeignKey(
+        "accounts.Company",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="bank_transactions",
+    )
+    bank_account = models.ForeignKey(
+        "BankAccount",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ledger_transactions",
+    )
+    transaction_date = models.DateField()
+    reference = models.CharField(max_length=120, blank=True)
+    description = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    direction = models.CharField(
+        max_length=10, choices=[("credit", "Credit"), ("debit", "Debit")]
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="unmatched"
+    )
+    matched_line = models.ForeignKey(
+        JournalLine,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bank_matches",
+    )
+    suggested_line = models.ForeignKey(
+        JournalLine,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bank_suggestions",
+    )
+    suggestion_score = models.PositiveSmallIntegerField(default=0)
+    import_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    import_source = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TaxEntry(models.Model):
+    TAX_TYPES = [("gst", "GST"), ("tds", "TDS")]
+    company = models.ForeignKey(
+        "accounts.Company",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="tax_entries",
+    )
+    tax_type = models.CharField(max_length=10, choices=TAX_TYPES)
+    tax_date = models.DateField()
+    reference = models.CharField(max_length=120, blank=True)
+    taxable_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    tax_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    status = models.CharField(
+        max_length=20,
+        choices=[("payable", "Payable"), ("paid", "Paid")],
+        default="payable",
+    )
+    journal_entry = models.ForeignKey(
+        JournalEntry,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="tax_entries",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EMIBounce(models.Model):
+    payment = models.ForeignKey(
+        "payments.Payment", on_delete=models.PROTECT, related_name="bounce_events"
+    )
+    bounce_date = models.DateField()
+    bounce_charge = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("open", "Open"),
+            ("retry_scheduled", "Retry scheduled"),
+            ("resolved", "Resolved"),
+        ],
+        default="open",
+    )
+    retry_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class InterestAdjustment(models.Model):
+    loan = models.ForeignKey(
+        Loan, on_delete=models.CASCADE, related_name="interest_adjustments"
+    )
+    adjustment_type = models.CharField(
+        max_length=20,
+        choices=[("subsidy", "Interest subsidy"), ("rebate", "Interest rebate")],
+    )
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    effective_date = models.DateField()
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("proposed", "Proposed"),
+            ("approved", "Approved"),
+            ("applied", "Applied"),
+        ],
+        default="proposed",
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_interest_adjustments",
+    )
+    remarks = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class LoanClosureRequest(models.Model):
+    loan = models.OneToOneField(
+        Loan, on_delete=models.PROTECT, related_name="closure_request"
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("requested", "Requested"),
+            ("approved", "Approved"),
+            ("rejected", "Rejected"),
+        ],
+        default="requested",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="closure_requests",
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_closures",
+    )
+    noc_number = models.CharField(max_length=80, blank=True)
+    remarks = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CollectionStrategy(models.Model):
+    risk_grade = models.CharField(max_length=2, blank=True)
+    dpd_bucket = models.CharField(max_length=10, blank=True)
+    action = models.CharField(max_length=150)
+    escalation_level = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+
+
+class LoanRenewalRequest(models.Model):
+    loan = models.ForeignKey(
+        Loan, on_delete=models.PROTECT, related_name="renewal_requests"
+    )
+    requested_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    eligibility_score = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("requested", "Requested"),
+            ("approved", "Approved"),
+            ("rejected", "Rejected"),
+        ],
+        default="requested",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class LoanConsent(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="loan_consents"
+    )
+    loan = models.ForeignKey(
+        Loan, null=True, blank=True, on_delete=models.CASCADE, related_name="consents"
+    )
+    consent_type = models.CharField(max_length=50)
+    granted = models.BooleanField(default=False)
+    granted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "loan", "consent_type"], name="unique_loan_consent"
+            )
+        ]
+
+
+class LoanApplication(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("under_review", "Under review"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("converted", "Converted to loan"),
+    ]
+    SOURCE_CHOICES = [
+        ("branch", "Branch"),
+        ("agent", "Agent"),
+        ("referral", "Referral"),
+        ("online", "Online"),
+    ]
+    applicant = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="loan_applications",
+    )
+    loan_name = models.CharField(max_length=200, blank=True)
+    loan_type = models.CharField(
+        max_length=20, choices=Loan.LOAN_TYPE_CHOICES, default="personal"
+    )
+    requested_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    tenure_years = models.PositiveIntegerField(default=1)
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2, default=12)
+    monthly_income = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    monthly_expenses = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    existing_obligations = models.DecimalField(
+        max_digits=15, decimal_places=2, default=0
+    )
+    applicant_age = models.PositiveIntegerField(default=30)
+    property_value = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    credit_score = models.PositiveIntegerField(default=700)
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default="online")
+    referral_name = models.CharField(max_length=150, blank=True)
+    branch = models.ForeignKey(
+        "accounts.Branch",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="loan_applications",
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    rejection_reason = models.TextField(blank=True)
+    converted_loan = models.OneToOneField(
+        Loan,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="source_application",
+    )
+    duplicate_of = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="duplicate_applications",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def eligibility(self):
+        from loans.utils import calculate_emi
+
+        net_surplus = max(
+            Decimal("0"),
+            self.monthly_income - self.monthly_expenses - self.existing_obligations,
+        )
+        estimated_emi = (
+            calculate_emi(
+                self.requested_amount, self.interest_rate, self.tenure_years, "monthly"
+            )
+            if self.requested_amount and self.tenure_years
+            else Decimal("0")
+        )
+        foir = (
+            ((self.existing_obligations + estimated_emi) / self.monthly_income * 100)
+            if self.monthly_income
+            else Decimal("100")
+        )
+        ltv = (
+            (self.requested_amount / self.property_value * 100)
+            if self.property_value
+            else Decimal("0")
+        )
+        eligible_emi = max(
+            Decimal("0"),
+            self.monthly_income * Decimal("0.50") - self.existing_obligations,
+        )
+        monthly_rate = self.interest_rate / Decimal("1200")
+        periods = self.tenure_years * 12
+        eligible_amount = (
+            eligible_emi * periods
+            if not monthly_rate
+            else eligible_emi
+            * ((1 + monthly_rate) ** periods - 1)
+            / (monthly_rate * (1 + monthly_rate) ** periods)
+        )
+        max_ltv_amount = (
+            self.property_value * Decimal("0.80")
+            if self.property_value
+            else self.requested_amount
+        )
+        max_sanction = min(self.requested_amount, eligible_amount, max_ltv_amount)
+        risk = (
+            "A"
+            if self.credit_score >= 750
+            and foir <= 40
+            and (not self.property_value or ltv <= 70)
+            else (
+                "B"
+                if self.credit_score >= 700 and foir <= 50
+                else "C" if self.credit_score >= 650 else "D"
+            )
+        )
+        return {
+            "net_surplus": net_surplus.quantize(Decimal("0.01")),
+            "estimated_emi": estimated_emi.quantize(Decimal("0.01")),
+            "foir": foir.quantize(Decimal("0.01")),
+            "ltv": ltv.quantize(Decimal("0.01")),
+            "eligible_amount": max(Decimal("0"), max_sanction).quantize(
+                Decimal("0.01")
+            ),
+            "risk_grade": risk,
+            "age_valid": 21 <= self.applicant_age <= 65,
+        }
+
+
+class ApplicationParty(models.Model):
+    PARTY_TYPES = [("co_applicant", "Co-applicant"), ("guarantor", "Guarantor")]
+    application = models.ForeignKey(
+        LoanApplication, on_delete=models.CASCADE, related_name="parties"
+    )
+    party_type = models.CharField(max_length=20, choices=PARTY_TYPES)
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=20, blank=True)
+    email = models.EmailField(blank=True)
+    pan_number = models.CharField(max_length=20, blank=True)
+    monthly_income = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    kyc_status = models.CharField(
+        max_length=20,
+        choices=[
+            ("pending", "Pending"),
+            ("verified", "Verified"),
+            ("rejected", "Rejected"),
+        ],
+        default="pending",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ApplicationChecklistItem(models.Model):
+    application = models.ForeignKey(
+        LoanApplication, on_delete=models.CASCADE, related_name="checklist"
+    )
+    title = models.CharField(max_length=150)
+    required = models.BooleanField(default=True)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ("pending", "Pending"),
+            ("verified", "Verified"),
+            ("not_applicable", "Not applicable"),
+        ],
+        default="pending",
+    )
+    notes = models.TextField(blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verified_application_checklists",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+
+
+class CreditAppraisal(models.Model):
+    application = models.OneToOneField(
+        LoanApplication, on_delete=models.CASCADE, related_name="appraisal"
+    )
+    net_surplus = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    foir = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    ltv = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    eligible_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    risk_grade = models.CharField(max_length=2, default="C")
+    recommended_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    analyst_comments = models.TextField(blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_credit_appraisals",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class SanctionVersion(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+    ]
+    application = models.ForeignKey(
+        LoanApplication, on_delete=models.CASCADE, related_name="sanctions"
+    )
+    version = models.PositiveIntegerField()
+    sanctioned_amount = models.DecimalField(max_digits=15, decimal_places=2)
+    interest_rate = models.DecimalField(max_digits=5, decimal_places=2)
+    tenure_years = models.PositiveIntegerField()
+    emi = models.DecimalField(max_digits=15, decimal_places=2)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    conditions = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_sanctions",
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_sanctions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["application", "version"],
+                name="unique_application_sanction_version",
+            )
+        ]
+
+
+class DisbursementChecklistItem(models.Model):
+    sanction = models.ForeignKey(
+        SanctionVersion, on_delete=models.CASCADE, related_name="disbursement_checklist"
+    )
+    title = models.CharField(max_length=150)
+    status = models.CharField(
+        max_length=20,
+        choices=[("pending", "Pending"), ("verified", "Verified")],
+        default="pending",
+    )
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verified_disbursement_checklists",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+
+
+class DisbursementTranche(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Draft"),
+        ("submitted", "Submitted"),
+        ("approved", "Approved"),
+        ("released", "Released"),
+        ("cancelled", "Cancelled"),
+        ("reversed", "Reversed"),
+    ]
+    sanction = models.ForeignKey(
+        SanctionVersion, on_delete=models.CASCADE, related_name="tranches"
+    )
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    planned_date = models.DateField()
+    purpose = models.CharField(max_length=150, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="requested_tranches",
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_tranches",
+    )
+    released_disbursement = models.OneToOneField(
+        LoanDisbursement,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="source_tranche",
+    )
+    reversal_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    approved_at = models.DateTimeField(null=True, blank=True)

@@ -36,7 +36,13 @@ def outstanding(loan, as_of=None):
         )["t"]
         or ZERO
     )
-    return money(max(ZERO, released - principal - prepaid))
+    partial_principal = (
+        loan.partial_payments.filter(status="paid", payment_date__lte=as_of).aggregate(
+            t=Sum("principal_component")
+        )["t"]
+        or ZERO
+    )
+    return money(max(ZERO, released - principal - prepaid - partial_principal))
 
 
 def last_transaction_date(loan):
@@ -83,7 +89,6 @@ def schedule(loan):
 
     today = timezone.localdate()
     _, ppy = get_period_details(loan.emi_frequency)
-    rate = loan.interest_rate / Decimal(ppy * 100)
     releases = list(
         loan.disbursements.filter(status="released").order_by("disbursement_date")
     )
@@ -94,6 +99,11 @@ def schedule(loan):
         p.payment_number: p
         for p in loan.payments.filter(status="paid").order_by("payment_number")
     }
+    partials = {}
+    for item in loan.partial_payments.filter(status="paid"):
+        partials[item.payment_number] = (
+            partials.get(item.payment_number, ZERO) + item.principal_component
+        )
     balance = ZERO
     ri = pi = 0
     result = []
@@ -101,14 +111,24 @@ def schedule(loan):
     for number in range(
         1, max(loan.tenure_years * ppy + 120, max(paid, default=0) + 1) + 1
     ):
-        due = add_periods(loan.schedule_start_date, number - 1, loan.emi_frequency)
+        paid_row = paid.get(number)
+        if paid_row and paid_row.due_date:
+            due = paid_row.due_date
+        elif loan.restructure_anchor_date and number > loan.restructure_anchor_period:
+            due = add_periods(
+                loan.restructure_anchor_date,
+                number - loan.restructure_anchor_period - 1,
+                loan.emi_frequency,
+            )
+        else:
+            due = add_periods(loan.schedule_start_date, number - 1, loan.emi_frequency)
         while ri < len(releases) and releases[ri].disbursement_date <= due:
             balance += releases[ri].amount
             ri += 1
         while pi < len(prepayments) and prepayments[pi].prepayment_date <= due:
             balance = max(ZERO, balance - prepayments[pi].amount)
             pi += 1
-        p = paid.get(number)
+        p = paid_row
         if p:
             balance = max(ZERO, balance - p.principal_component)
             principal, interest, amount = (
@@ -124,10 +144,13 @@ def schedule(loan):
                 continue
             if loan.status == "closed":
                 continue
-            interest = money(balance * rate)
-            principal = min(balance, max(ZERO, loan.emi - interest))
-            amount = money(principal + interest)
-            balance = money(balance - principal)
+            rate = loan.effective_interest_rate(due)
+            interest = money(balance * rate / Decimal(ppy * 100))
+            projected_principal = min(balance, max(ZERO, loan.emi - interest))
+            already_paid = min(balance, partials.get(number, ZERO))
+            principal = max(ZERO, projected_principal - already_paid)
+            amount = money(max(ZERO, projected_principal + interest - already_paid))
+            balance = money(balance - already_paid)
             status = "overdue" if due < today else "pending"
         result.append(
             {
@@ -177,12 +200,25 @@ def daily_schedule(loan):
     events += [
         (p.prepayment_date, -p.amount) for p in loan.prepayments.filter(status="paid")
     ]
+    events += [
+        (p.payment_date, -p.principal_component)
+        for p in loan.partial_payments.filter(status="paid")
+        if p.payment_date
+    ]
     events.sort(key=lambda event: event[0])
+    revisions = list(loan.rate_revisions.order_by("effective_from", "id"))
     cursor = min([loan.start_date] + [d for d, _ in events])
     balance = ZERO
     index = 0
     result = []
     daily_rate = Decimal(loan.interest_rate) / Decimal("36500")
+    revision_index = 0
+    while (
+        revision_index < len(revisions)
+        and revisions[revision_index].effective_from <= cursor
+    ):
+        daily_rate = Decimal(revisions[revision_index].interest_rate) / Decimal("36500")
+        revision_index += 1
     for number in range(
         1, max(loan.tenure_years * ppy + 120, max(paid, default=0) + 1) + 1
     ):
@@ -190,6 +226,17 @@ def daily_schedule(loan):
         accrued = ZERO
         while index < len(events) and events[index][0] <= due:
             event_date, change = events[index]
+            while (
+                revision_index < len(revisions)
+                and revisions[revision_index].effective_from <= event_date
+            ):
+                revision_date = max(cursor, revisions[revision_index].effective_from)
+                accrued += balance * daily_rate * Decimal((revision_date - cursor).days)
+                cursor = revision_date
+                daily_rate = Decimal(revisions[revision_index].interest_rate) / Decimal(
+                    "36500"
+                )
+                revision_index += 1
             accrued += balance * daily_rate * Decimal((event_date - cursor).days)
             balance = max(ZERO, balance + change)
             cursor = event_date

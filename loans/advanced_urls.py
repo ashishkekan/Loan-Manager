@@ -12,6 +12,7 @@ from loans.advanced_views import (
     kyc_upload,
     operations_dashboard,
     settlement_quote,
+    review_settlement,
     submit_loan_for_approval,
 )
 
@@ -43,5 +44,10 @@ urlpatterns = [
     path("kyc/<int:document_id>/review/", kyc_review, name="kyc_review"),
     path("metrics/", operations_dashboard, name="operations_dashboard"),
     path("loans/<int:loan_id>/settlement/", settlement_quote, name="settlement_quote"),
+    path(
+        "settlements/<int:quote_id>/review/",
+        review_settlement,
+        name="review_settlement",
+    ),
     path("investors/", investor_dashboard, name="investor_dashboard"),
 ]

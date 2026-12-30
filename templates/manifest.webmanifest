@@ -1,0 +1,12 @@
+{
+  "name": "NexusLoan Borrower Workspace",
+  "short_name": "NexusLoan",
+  "start_url": "/mobile/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f7f6",
+  "theme_color": "#153e45",
+  "icons": [
+    {"src": "/static/img/brand.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

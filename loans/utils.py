@@ -375,10 +375,9 @@ def get_account_statistics(user):
 def get_user_loans(user):
     from loans.models import Loan
 
-    queryset = Loan.objects.all()
-    if user.is_staff:
-        return queryset
-    return queryset.filter(user=user)
+    from accounts.tenant import scope_loans
+
+    return scope_loans(Loan.objects.all(), user)
 
 
 def get_admin_statistics():
